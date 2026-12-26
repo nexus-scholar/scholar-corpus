@@ -191,7 +191,12 @@ func TestParseRISRecoversUnindentedAbstracts(t *testing.T) {
 }
 
 func TestParseRISAbstractRecoveryStopsAtMalformedFieldsAndBoundaries(t *testing.T) {
-	for _, malformed := range []string{"PY  2025", "PY 2025", "DO: 10.1000/invalid", "DOI  - 10.1000/invalid", "  TY  - JOUR", "ER", "TY JOUR", ""} {
+	for _, malformed := range []string{
+		"PY  2025", "PY 2025", "DO: 10.1000/invalid", "DOI  - 10.1000/invalid",
+		"DOI: 10.1000/invalid", "do - 10.1000/invalid", "do-10.1000/invalid", "DO 10.1000/invalid",
+		"\tau: Lee, Ada", "AU Lee, Ada", "  VL = 17", "  JO  Sample Journal",
+		"  TY  - JOUR", "ER", "TY JOUR", "",
+	} {
 		t.Run(malformed, func(t *testing.T) {
 			content := "TY  - JOUR\nTI  - First\nAB  - Kept abstract.\n" + malformed +
 				"\nOrphaned text.\nER  -\nTY  - JOUR\nTI  - Second\nAB  - Another abstract.\nER  -\n"
@@ -216,6 +221,48 @@ func TestParseRISAbstractRecoveryStopsAtMalformedFieldsAndBoundaries(t *testing.
 				}
 			}
 		})
+	}
+}
+
+func TestParseRISPreservesIndentedScientificProse(t *testing.T) {
+	const text = "Baseline. CT: Images were reviewed. HR: 1.8 (95% CI 1.1–2.9). " +
+		"CT-guided sampling was used. CT  scans were repeated. MRI-based measurements agreed."
+	const content = "TY  - JOUR\nTI  - Findings\nAB  - Baseline.\n" +
+		"  CT: Images were reviewed.\n\tHR: 1.8 (95% CI 1.1–2.9).\n" +
+		"  CT-guided sampling was used.\n  CT  scans were repeated.\n  MRI-based measurements agreed.\nER  -\n"
+	parsed, err := Parse("prose.ris", []byte(content))
+	if err != nil || len(parsed.Records) != 1 || len(parsed.Diagnostics) != 0 {
+		t.Fatalf("indented prose produced an unexpected record or diagnostic: %+v, %v", parsed, err)
+	}
+	got := parsed.Records[0]
+	if got.Abstract != text || got.Fields[2] != (Field{Tag: "AB", Value: text, StartLine: 3, EndLine: 8}) {
+		t.Fatalf("indented prose or its provenance changed: %+v", got)
+	}
+}
+
+func TestParseRISAbstractRecoveryWithMixedLineEndings(t *testing.T) {
+	const content = "TY  - JOUR\rTI  - First\r\nAB  - Baseline.\nFirst continuation.\r" +
+		"\tSecond continuation.\r\nER  -\nTY  - JOUR\rTI  - Second\nN2  - Next.\r\n" +
+		"Unindented conclusion.\rER  -"
+	parsed, err := Parse("mixed.ris", []byte(content))
+	if err != nil || len(parsed.Records) != 2 || len(parsed.Diagnostics) != 2 {
+		t.Fatalf("unexpected mixed-ending parse: %+v, %v", parsed, err)
+	}
+	want := []Field{
+		{Tag: "AB", Value: "Baseline. First continuation. Second continuation.", StartLine: 3, EndLine: 5},
+		{Tag: "N2", Value: "Next. Unindented conclusion.", StartLine: 9, EndLine: 10},
+	}
+	starts, ends := []int{1, 7}, []int{6, 11}
+	for index, record := range parsed.Records {
+		if record.Position != index+1 || record.StartLine != starts[index] || record.EndLine != ends[index] ||
+			record.Abstract != want[index].Value || record.Fields[2] != want[index] {
+			t.Fatalf("position or abstract changed: %+v", record)
+		}
+		diagnostic := parsed.Diagnostics[index]
+		if diagnostic.Code != DiagRISAbstractContinuation || diagnostic.Position != record.Position ||
+			diagnostic.Line != want[index].StartLine+1 {
+			t.Fatalf("recovery diagnostic has the wrong position: %+v", diagnostic)
+		}
 	}
 }
 

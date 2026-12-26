@@ -33,3 +33,11 @@ The remaining 746 bad-tag diagnostics occurred in notes, keywords, addresses, UR
 All 133 Nexus DOI groups had identical membership in both Corpus builds. The patch retained every occurrence. Reversing input order produced identical candidate-build output in each scenario. Separate checks using the Nexus seven-record acceptance fixture and two simulations of the application's Discovery RIS serializer also preserved the v0.1.0 memberships and candidate evidence. The simulations used the public files as input and made no live provider requests.
 
 These results measure abstract preservation and grouping on the pinned exports. The candidate counts describe matching output, and duplicate status would require separate adjudication.
+
+## Final engineering review
+
+Focused tests reproduced two problems at implementation checkpoint `59af48a`. Several malformed DOI and author lines entered abstract text, and indented scientific prose beginning with `CT:` or `HR:` was rejected. The final guard distinguishes explicit metadata shapes from indented colon headings, hyphenated terms, and abbreviations followed by extra spaces. A separate fixture verified inclusive record, field, and diagnostic positions across LF, CRLF, and CR within one input.
+
+The final parser reproduced the complete checkpoint output, including diagnostics, across all seven pinned exports, the acceptance fixture, and both simulated Discovery inputs. A separate check against the published v0.1.0 module confirmed identical output for the previously valid indented prose fixture. The seven-export totals above therefore describe the final review candidate.
+
+Ambiguous unindented lines that resemble tags remain diagnostic boundaries. The parser uses formatting and metadata patterns to make that distinction. The assessment covers the seven pinned exports and the focused regression cases.

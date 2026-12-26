@@ -25,13 +25,15 @@ const (
 var (
 	tagPattern  = regexp.MustCompile("^([A-Z][A-Z0-9]{1,3})[ \t]*-[ \t]*(.*)$")
 	yearPattern = regexp.MustCompile("(?:^|[^0-9])([0-9]{4})(?:[^0-9]|$)")
-	// Keep tag-shaped text out of recovered prose, including a missing
-	// delimiter on a year or record boundary. A single space after a
-	// two-letter acronym can still be ordinary abstract text.
-	risFieldLike = regexp.MustCompile(
-		`^(?:[A-Z][A-Z0-9][ \t]*[:=]|[A-Z][A-Z0-9]{1,3}[ \t]*[-–—]|[A-Za-z][A-Za-z0-9][ \t]{2,}\S|` +
-			`(?:PY|Y1)[ \t]+[0-9]{4}\b|(?:ER|TY(?:[ \t]+[A-Z0-9]{2,5})?)$)`,
+	// Indentation can mark prose such as CT: or CT-guided. Only clear
+	// metadata forms override it. Recovery without indentation is stricter.
+	risAbstractMetadata = regexp.MustCompile(
+		`(?i)^(?:[a-z][a-z0-9]{1,3}(?:[ \t]+[-–—]|[-–—][ \t])|` +
+			`(?:DOI?|AU|A1|AB|N2|TY|ER|TI|T1|PY|Y1|UR|ID|JO|JF|T2|VL|IS|SP|EP|PB|SN)(?:[ \t]*[:=]|[ \t]{2,}\S)|` +
+			`DOI?[ \t]*[-–—]?[ \t]*(?:10\.|https?://)|(?:AU|A1)[ \t]+\p{L}[\p{L}\p{M} .'’\-]*,[ \t]*\p{L}|` +
+			`(?:PY|Y1)[ \t]+[0-9]{4}\b|(?:ER|TY(?:[ \t]+[a-z0-9]{2,5})?)$)`,
 	)
+	risUnindentedTagLike = regexp.MustCompile(`^(?:[A-Z][A-Z0-9][ \t]*[:=]|[A-Z][A-Z0-9]{1,3}[ \t]*[-–—]|[A-Za-z][A-Za-z0-9][ \t]{2,}\S)`)
 )
 
 func sniffFormat(lines []string) string {
@@ -111,7 +113,9 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 		if !ok {
 			indented := line[0] == ' ' || line[0] == '\t'
 			risAbstract := format == FormatRIS && (field.Tag == "AB" || field.Tag == "N2")
-			if field.Tag != "" && (indented || risAbstract) && !(risAbstract && risFieldLike.MatchString(trimmed)) {
+			looksLikeMetadata := risAbstract && (risAbstractMetadata.MatchString(trimmed) ||
+				!indented && risUnindentedTagLike.MatchString(trimmed))
+			if field.Tag != "" && (indented || risAbstract) && !looksLikeMetadata {
 				if !indented && !recoveredUnindented {
 					diagnose(lineNumber, DiagRISAbstractContinuation, "recovered unindented RIS abstract text")
 					recoveredUnindented = true
