@@ -84,3 +84,13 @@ func TestSharedPMIDDoesNotOverrideDifferentDOIs(t *testing.T) {
 		t.Fatalf("candidate: %+v", candidate)
 	}
 }
+
+func TestNonASCIIDOICaseRemainsDistinct(t *testing.T) {
+	upper := fixtureRecord("upper", 2024, "10.1000/ÉABC", "")
+	lower := fixtureRecord("lower", 2024, "10.1000/éABC", "")
+	result, err := Match([]MatchRecord{upper, lower}, MatchOptions{})
+	if err != nil || len(result.Groups) != 2 || len(result.Candidates) != 1 ||
+		!slices.Equal(result.Candidates[0].Conflicts, []string{ConflictDOI}) {
+		t.Fatalf("non-ASCII DOI case affected grouping: %+v, %v", result, err)
+	}
+}

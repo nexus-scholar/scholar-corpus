@@ -18,14 +18,14 @@ func NormalizeDOI(value string) string {
 	if len(value) >= 4 && strings.EqualFold(value[:4], "doi:") {
 		value = strings.TrimSpace(value[4:])
 	}
-	lower := strings.ToLower(value)
+	lower := asciiLower(value)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		// Parse the original spelling so percent escapes and suffixes survive.
 		parsed, err := url.Parse(value)
 		if err != nil || parsed.User != nil {
 			return ""
 		}
-		host := strings.ToLower(parsed.Host)
+		host := asciiLower(parsed.Host)
 		if host != "doi.org" && host != "dx.doi.org" {
 			return ""
 		}
@@ -36,11 +36,22 @@ func NormalizeDOI(value string) string {
 	}) >= 0 {
 		return ""
 	}
-	normalized := strings.ToLower(value)
+	normalized := asciiLower(value)
 	if !doiPattern.MatchString(normalized) {
 		return ""
 	}
 	return normalized
+}
+
+// DOI equivalence folds ASCII letters only. Other Unicode code points may
+// distinguish two registered identifiers.
+func asciiLower(value string) string {
+	return strings.Map(func(character rune) rune {
+		if character >= 'A' && character <= 'Z' {
+			return character + ('a' - 'A')
+		}
+		return character
+	}, value)
 }
 
 func normalizeIdentifier(id Identifier) string {
