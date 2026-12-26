@@ -17,11 +17,23 @@ const (
 	DiagIdentifierConflict = "IMPORT_IDENTIFIER_CONFLICT"
 	DiagMultipleValues     = "IMPORT_MULTIPLE_VALUES"
 	DiagAuthorListMismatch = "IMPORT_AUTHOR_LIST_MISMATCH"
+
+	// DiagRISAbstractContinuation is emitted once per recovered abstract field.
+	DiagRISAbstractContinuation = "IMPORT_RIS_ABSTRACT_CONTINUATION"
 )
 
 var (
 	tagPattern  = regexp.MustCompile("^([A-Z][A-Z0-9]{1,3})[ \t]*-[ \t]*(.*)$")
 	yearPattern = regexp.MustCompile("(?:^|[^0-9])([0-9]{4})(?:[^0-9]|$)")
+	// Indentation can mark prose such as CT: or CT-guided. Only clear
+	// metadata forms override it. Recovery without indentation is stricter.
+	risAbstractMetadata = regexp.MustCompile(
+		`(?i)^(?:[a-z][a-z0-9]{1,3}(?:[ \t]+[-–—]|[-–—][ \t])|` +
+			`(?:DOI?|AU|A1|AB|N2|TY|ER|TI|T1|PY|Y1|UR|ID|JO|JF|T2|VL|IS|SP|EP|PB|SN)(?:[ \t]*[:=]|[ \t]{2,}\S)|` +
+			`DOI?[ \t]*[-–—]?[ \t]*(?:10\.|https?://)|(?:AU|A1)[ \t]+\p{L}[\p{L}\p{M} .'’\-]*,[ \t]*\p{L}|` +
+			`(?:PY|Y1)[ \t]+[0-9]{4}\b|(?:ER|TY(?:[ \t]+[a-z0-9]{2,5})?)$)`,
+	)
+	risUnindentedTagLike = regexp.MustCompile(`^(?:[A-Z][A-Z0-9][ \t]*[:=]|[A-Z][A-Z0-9]{1,3}[ \t]*[-–—]|[A-Za-z][A-Za-z0-9][ \t]{2,}\S)`)
 )
 
 func sniffFormat(lines []string) string {
@@ -53,6 +65,7 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 	var record *Record
 	var field Field
 	var value strings.Builder
+	var recoveredUnindented bool
 
 	diagnose := func(line int, code, message string) {
 		position := 0
@@ -70,6 +83,7 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 		record.Fields = append(record.Fields, field)
 		field = Field{}
 		value.Reset()
+		recoveredUnindented = false
 	}
 	finish := func(explicitEnd bool) {
 		if record == nil {
@@ -97,7 +111,15 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 		}
 		tag, initialValue, ok := splitTag(line, format)
 		if !ok {
-			if field.Tag != "" && (line[0] == ' ' || line[0] == '\t') {
+			indented := line[0] == ' ' || line[0] == '\t'
+			risAbstract := format == FormatRIS && (field.Tag == "AB" || field.Tag == "N2")
+			looksLikeMetadata := risAbstract && (risAbstractMetadata.MatchString(trimmed) ||
+				!indented && risUnindentedTagLike.MatchString(trimmed))
+			if field.Tag != "" && (indented || risAbstract) && !looksLikeMetadata {
+				if !indented && !recoveredUnindented {
+					diagnose(lineNumber, DiagRISAbstractContinuation, "recovered unindented RIS abstract text")
+					recoveredUnindented = true
+				}
 				if value.Len() > 0 {
 					value.WriteByte(' ')
 				}
