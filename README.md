@@ -1,9 +1,53 @@
 # Scholar Corpus
 
-Reserved Go module for offline bibliographic import, normalization and explainable deduplication.
+Scholar Corpus is an offline Go 1.27.5 library for importing RIS and NBIB exports and identifying duplicate bibliographic records. It uses only the standard library.
 
-**Status** – Internal snapshot, unpublished. The proposed module path is `github.com/nexus-scholar/scholar-corpus`.
+```sh
+go get github.com/nexus-scholar/scholar-corpus/corpus@v0.1.0
+```
 
-The `corpus/` package and its tests are unmodified copies of [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar) at local commit `a1c608a`, from `internal/corpus/`. They cover RIS and NBIB parsing, diagnostics, DOI conflicts and deterministic grouping. Nexus Scholar still uses its own copy.
+## Import and match
 
-Before independent development, decide which fingerprint and acceptance rules belong in the application. Keep original files, workspace persistence and researcher approval in Nexus Scholar.
+```go
+import "github.com/nexus-scholar/scholar-corpus/corpus"
+
+func matchExport(name string, content []byte) (corpus.Parsed, corpus.MatchResult, error) {
+    parsed, err := corpus.Parse(name, content)
+    if err != nil {
+        return parsed, corpus.MatchResult{}, err
+    }
+
+    records := make([]corpus.MatchRecord, 0, len(parsed.Records))
+    for _, record := range parsed.Records {
+        key, err := corpus.SourceRecordKey(parsed.SourceDigest, record.Position)
+        if err != nil {
+            return parsed, corpus.MatchResult{}, err
+        }
+        records = append(records, corpus.MatchRecord{Ref: key, Record: record})
+    }
+    result, err := corpus.Match(records, corpus.MatchOptions{})
+    return parsed, result, err
+}
+```
+
+For multiple imports, make each occurrence reference unique. Two imports of the same file have identical source keys for corresponding positions. Include a stable import identifier in the occurrence references if both imports are part of one match. Keep the exact source bytes if you need to replay parsing or reconstruct original formatting. The parser records their SHA-256 digest and returns 1-based record positions, inclusive source line ranges, ordered fields with unfolded values, and line-specific diagnostics.
+
+## Parsing
+
+- Supported inputs are UTF-8 RIS and PubMed NBIB, including BOM, LF, CRLF, and CR line endings. A recognized extension supplies the expected format. The first recognizable record start supplies the format when the extension is absent or unknown. A contradiction fails the import.
+- RIS records begin with `TY` and end with `ER`. A new `TY` or end of input recovers a record missing `ER` and reports a diagnostic. NBIB records begin with `PMID` and end at a blank line, the next `PMID`, or end of input. Indented lines immediately following a field continue that field. Unknown tags are preserved. A recognized file can yield zero records, so check both the record count and diagnostics before proceeding.
+- Publication types retain their source vocabulary. RIS author lists prefer `AU` to `A1` and NBIB lists prefer `FAU` to `AU` when both have the same length. For unequal nonempty lists, the longer list is selected and a diagnostic records the discrepancy. Both lists remain in the ordered fields.
+- RIS DOI evidence comes from `DO`. NBIB DOI and PII values come from explicitly marked `AID` or `LID` fields. Untyped values remain in the ordered fields. Normalization accepts bare DOIs, a `doi:` prefix, and HTTP(S) links on `doi.org` or `dx.doi.org`. It checks the spelling and folds ASCII case without changing non-ASCII characters or looking up registration. Identifier values in the parsed records retain their original case and wrapper.
+
+## Matching and reproducibility
+
+- Automatic groups require a shared, syntactically valid normalized DOI. A record with multiple distinct valid DOIs stays separate. For records claiming exactly one valid DOI, distinct valid PMIDs block automatic grouping for that DOI cohort. Records with multiple DOIs remain available as candidates without combining the cohorts.
+- Candidate evidence includes equal validated PMIDs, a shared DOI blocked by conflicting evidence, or equal normalized titles and first-author comparison values with publication years at most one apart. For comma-form author names the comparison uses the part before the comma. For other names it uses the complete first-author string. Candidate edges do not merge records or transmit membership. DOI matches identify bibliographic records and do not establish that two different publications report the same underlying study.
+- Every input occurrence appears in one group. Given the same references and options, output is independent of input order. Groups are ordered by their smallest occurrence reference, which is also the representative. The first nonblank abstract in reference order is returned with its own source reference. Candidate evidence lists shared identifiers and applicable conflicts for each retained pair.
+- The default limit is 10,000 candidates. A positive `MatchOptions.MaxCandidates` overrides it. Candidate selection uses a deterministic traversal of groups, occurrence references, and comparison keys. The returned pairs are sorted by reference. `CandidatesTruncated` means additional distinct pairs were found beyond the limit. Automatic groups and the evidence for returned pairs are complete regardless of this flag. Save the library version or commit, source inputs, references, options, and result profile to replay a run.
+
+Corpus produces match evidence and groups. Workspace persistence, researcher approval, and protocol-bound acceptance belong to the consuming application.
+
+## Provenance
+
+The original package and tests were extracted from `internal/corpus/` in [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar) at local commit `a1c608a`. The root commit of this repository preserves that extraction and its license. Nexus Scholar continues to use its own implementation.
