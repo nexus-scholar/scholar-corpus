@@ -164,6 +164,61 @@ func TestParseDiagnosesMalformedRecordsWithoutFoldingGarbage(t *testing.T) {
 	}
 }
 
+func TestParseRISRecoversUnindentedAbstracts(t *testing.T) {
+	content := "TY  - JOUR\r\nTI  - Field evaluation\r\nAB  - We evaluated five models.\r\n" +
+		"Case: Performance was measured across three farms.\r\n    The farms were held out.\r\n" +
+		"CT is useful for a separate measurement.\r\nPY  - 2025\r\nER  -\r\n" +
+		"TY  - JOUR\r\nTI  - Another study\r\nN2  - First sentence.\r\nAIM: Second sentence.\r\nER  -\r\n"
+	parsed, err := Parse("sample.ris", []byte(content))
+	if err != nil || len(parsed.Records) != 2 {
+		t.Fatalf("parse: %+v, %v", parsed, err)
+	}
+	first, second := parsed.Records[0], parsed.Records[1]
+	want := "We evaluated five models. Case: Performance was measured across three farms. The farms were held out. CT is useful for a separate measurement."
+	if first.Abstract != want || first.Fields[2] != (Field{Tag: "AB", Value: want, StartLine: 3, EndLine: 6}) ||
+		first.Year == nil || *first.Year != 2025 || first.EndLine != 8 {
+		t.Fatalf("first record or abstract provenance: %+v", first)
+	}
+	if second.Abstract != "First sentence. AIM: Second sentence." || second.Fields[2].StartLine != 11 || second.Fields[2].EndLine != 12 {
+		t.Fatalf("second record or abstract provenance: %+v", second)
+	}
+	if len(parsed.Diagnostics) != 2 || parsed.Diagnostics[0].Code != DiagRISAbstractContinuation ||
+		parsed.Diagnostics[0].Position != 1 || parsed.Diagnostics[0].Line != 4 ||
+		parsed.Diagnostics[1].Code != DiagRISAbstractContinuation ||
+		parsed.Diagnostics[1].Position != 2 || parsed.Diagnostics[1].Line != 12 {
+		t.Fatalf("recovery diagnostics: %+v", parsed.Diagnostics)
+	}
+}
+
+func TestParseRISAbstractRecoveryStopsAtMalformedFieldsAndBoundaries(t *testing.T) {
+	for _, malformed := range []string{"PY  2025", "PY 2025", "DO: 10.1000/invalid", "DOI  - 10.1000/invalid", "  TY  - JOUR", "ER", "TY JOUR", ""} {
+		t.Run(malformed, func(t *testing.T) {
+			content := "TY  - JOUR\nTI  - First\nAB  - Kept abstract.\n" + malformed +
+				"\nOrphaned text.\nER  -\nTY  - JOUR\nTI  - Second\nAB  - Another abstract.\nER  -\n"
+			parsed, err := Parse("sample.ris", []byte(content))
+			if err != nil || len(parsed.Records) != 2 {
+				t.Fatalf("parse: %+v, %v", parsed, err)
+			}
+			if parsed.Records[0].Abstract != "Kept abstract." || parsed.Records[0].Fields[2].EndLine != 3 ||
+				parsed.Records[1].StartLine != 7 || parsed.Records[1].Abstract != "Another abstract." {
+				t.Fatalf("abstract absorbed a malformed field or crossed a boundary: %+v", parsed.Records)
+			}
+			wantCount := 2
+			if malformed == "" {
+				wantCount = 1
+			}
+			if len(parsed.Diagnostics) != wantCount {
+				t.Fatalf("expected %d bad-tag diagnostics: %+v", wantCount, parsed.Diagnostics)
+			}
+			for index, diagnostic := range parsed.Diagnostics {
+				if diagnostic.Code != DiagBadTag || diagnostic.Position != 1 || diagnostic.Line != 6-wantCount+index {
+					t.Fatalf("unexpected diagnostic: %+v", diagnostic)
+				}
+			}
+		})
+	}
+}
+
 func TestNormalizeDOI(t *testing.T) {
 	for _, test := range []struct{ raw, want string }{
 		{" 10.1000/M5C-1 ", "10.1000/m5c-1"},
@@ -190,6 +245,7 @@ func TestNormalizeDOI(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	f.Add([]byte("TY  - JOUR\nTI  - Sample\nER  - \n"))
+	f.Add([]byte("TY  - JOUR\nTI  - Sample\nAB  - First.\nCase: Second.\nPY  2025\nER  -\n"))
 	f.Add([]byte("PMID- 1\nFAU - Rossi,\n      Marco\nAID - x [pii]\n"))
 	f.Add([]byte{0xff})
 	f.Fuzz(func(t *testing.T, input []byte) {

@@ -17,11 +17,21 @@ const (
 	DiagIdentifierConflict = "IMPORT_IDENTIFIER_CONFLICT"
 	DiagMultipleValues     = "IMPORT_MULTIPLE_VALUES"
 	DiagAuthorListMismatch = "IMPORT_AUTHOR_LIST_MISMATCH"
+
+	// DiagRISAbstractContinuation is emitted once per recovered abstract field.
+	DiagRISAbstractContinuation = "IMPORT_RIS_ABSTRACT_CONTINUATION"
 )
 
 var (
 	tagPattern  = regexp.MustCompile("^([A-Z][A-Z0-9]{1,3})[ \t]*-[ \t]*(.*)$")
 	yearPattern = regexp.MustCompile("(?:^|[^0-9])([0-9]{4})(?:[^0-9]|$)")
+	// Keep tag-shaped text out of recovered prose, including a missing
+	// delimiter on a year or record boundary. A single space after a
+	// two-letter acronym can still be ordinary abstract text.
+	risFieldLike = regexp.MustCompile(
+		`^(?:[A-Z][A-Z0-9][ \t]*[:=]|[A-Z][A-Z0-9]{1,3}[ \t]*[-–—]|[A-Za-z][A-Za-z0-9][ \t]{2,}\S|` +
+			`(?:PY|Y1)[ \t]+[0-9]{4}\b|(?:ER|TY(?:[ \t]+[A-Z0-9]{2,5})?)$)`,
+	)
 )
 
 func sniffFormat(lines []string) string {
@@ -53,6 +63,7 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 	var record *Record
 	var field Field
 	var value strings.Builder
+	var recoveredUnindented bool
 
 	diagnose := func(line int, code, message string) {
 		position := 0
@@ -70,6 +81,7 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 		record.Fields = append(record.Fields, field)
 		field = Field{}
 		value.Reset()
+		recoveredUnindented = false
 	}
 	finish := func(explicitEnd bool) {
 		if record == nil {
@@ -97,7 +109,13 @@ func parseLines(format, sourceDigest string, lines []string) Parsed {
 		}
 		tag, initialValue, ok := splitTag(line, format)
 		if !ok {
-			if field.Tag != "" && (line[0] == ' ' || line[0] == '\t') {
+			indented := line[0] == ' ' || line[0] == '\t'
+			risAbstract := format == FormatRIS && (field.Tag == "AB" || field.Tag == "N2")
+			if field.Tag != "" && (indented || risAbstract) && !(risAbstract && risFieldLike.MatchString(trimmed)) {
+				if !indented && !recoveredUnindented {
+					diagnose(lineNumber, DiagRISAbstractContinuation, "recovered unindented RIS abstract text")
+					recoveredUnindented = true
+				}
 				if value.Len() > 0 {
 					value.WriteByte(' ')
 				}
