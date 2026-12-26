@@ -1,87 +1,86 @@
 package corpus
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
 
 func TestRegressionDOIConflictsStaySeparate(t *testing.T) {
-	parseRecords := func(t *testing.T, ris string) []DedupRecord {
-		t.Helper()
-		parsed, err := Parse("synthetic.ris", []byte(ris))
-		if err != nil {
-			t.Fatalf("parse synthetic RIS: %v", err)
-		}
-		if len(parsed.Records) == 0 {
-			t.Fatal("synthetic RIS produced no records")
-		}
-		records := make([]DedupRecord, len(parsed.Records))
-		for i, record := range parsed.Records {
-			records[i] = DedupRecord{Record: record, SourceSHA256: "synthetic"}
-		}
-		return records
+	records := []MatchRecord{
+		fixtureRecord("a", 2023, "10.1000/alpha", ""),
+		fixtureRecord("bridge", 2024, "", ""),
+		fixtureRecord("z", 2025, "10.1000/beta", ""),
 	}
-
-	assertIndexes := func(t *testing.T, clusters []Cluster, want ...[]int) {
-		t.Helper()
-		if len(clusters) != len(want) {
-			t.Fatalf("got %d clusters (%+v), want %d with indexes %v", len(clusters), clusters, len(want), want)
-		}
-		for i := range want {
-			if !slices.Equal(clusters[i].Indexes, want[i]) {
-				t.Errorf("cluster %d indexes = %v, want %v; all clusters: %+v", i, clusters[i].Indexes, want[i], clusters)
-			}
+	want, err := Match(records, MatchOptions{})
+	if err != nil || len(want.Groups) != 3 || len(want.Candidates) != 2 {
+		t.Fatalf("bridge result: %+v, %v", want, err)
+	}
+	if want.Candidates[0].Left != "a" || want.Candidates[0].Right != "bridge" ||
+		want.Candidates[1].Left != "bridge" || want.Candidates[1].Right != "z" {
+		t.Fatalf("bridge edges: %+v", want.Candidates)
+	}
+	for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		input := []MatchRecord{records[order[0]], records[order[1]], records[order[2]]}
+		got, err := Match(input, MatchOptions{})
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("permutation %v changed result: %+v, %v", order, got, err)
 		}
 	}
+}
 
-	t.Run("different known DOIs with matching bibliographic fields", func(t *testing.T) {
-		records := parseRecords(t, "TY  - JOUR\nAU  - Rossi, M.\nTI  - Shared study title.\nPY  - 2024\nDO  - 10.1000/alpha\nER  - \n"+
-			"TY  - JOUR\nAU  - Rossi, N.\nTI  - Shared study title\nPY  - 2024\nDO  - 10.1000/beta\nER  - \n")
-		clusters := Dedup(records)
-		assertIndexes(t, clusters, []int{0}, []int{1})
-	})
+func TestSharedDOIWithConflictingPMIDs(t *testing.T) {
+	records := []MatchRecord{
+		fixtureRecord("a", 2024, "10.1000/shared", "12"),
+		fixtureRecord("b", 2024, "https://doi.org/10.1000/SHARED", "13"),
+		fixtureRecord("c", 2024, "DOI:10.1000/shared", ""),
+		fixtureRecord("d", 2024, "10.1000/shared", "12"),
+	}
+	result, err := Match(records, MatchOptions{})
+	if err != nil || len(result.Groups) != 4 || len(result.Candidates) != 6 {
+		t.Fatalf("cohort with PMID conflict: %+v, %v", result, err)
+	}
+	ab := result.Candidates[0]
+	if ab.Left != "a" || ab.Right != "b" ||
+		!slices.Equal(ab.Conflicts, []string{ConflictPMID, ConflictDOICohortPMID}) ||
+		!slices.Contains(ab.Evidence, Evidence{Rule: RuleDOI, Identifier: "10.1000/shared"}) {
+		t.Fatalf("pair conflict evidence: %+v", ab)
+	}
+	ac := result.Candidates[1]
+	if ac.Left != "a" || ac.Right != "c" || !slices.Equal(ac.Conflicts, []string{ConflictDOICohortPMID}) {
+		t.Fatalf("cohort conflict evidence: %+v", ac)
+	}
+}
 
-	t.Run("different known DOIs cannot merge through a DOI-less bridge", func(t *testing.T) {
-		records := parseRecords(t, "TY  - JOUR\nAU  - Rossi, M.\nTI  - Bridge study title.\nPY  - 2023\nDO  - 10.1000/alpha\nER  - \n"+
-			"TY  - JOUR\nAU  - Rossi, N.\nTI  - Bridge study title\nPY  - 2024\nER  - \n"+
-			"TY  - JOUR\nAU  - Rossi, P.\nTI  - Bridge study title\nPY  - 2025\nDO  - 10.1000/beta\nER  - \n")
-		if len(records) != 3 || records[0].Record.DOINormalized == nil || records[1].Record.DOINormalized != nil || records[2].Record.DOINormalized == nil {
-			t.Fatal("expected two identified publications and an unidentified middle record")
+func TestConflictingDOIWithinRecordCannotBridgeCohorts(t *testing.T) {
+	mixed := fixtureRecord("b", 2024, "10.1000/alpha", "")
+	mixed.Record.Identifiers = append(mixed.Record.Identifiers, Identifier{Kind: IdentifierDOI, Value: "10.1000/beta"})
+	result, err := Match([]MatchRecord{
+		fixtureRecord("a", 2024, "10.1000/alpha", ""), mixed,
+		fixtureRecord("c", 2024, "10.1000/beta", ""), fixtureRecord("d", 2024, "10.1000/alpha", ""),
+	}, MatchOptions{})
+	if err != nil || len(result.Groups) != 3 ||
+		!slices.Equal(result.Groups[0].Members, []string{"a", "d"}) || len(result.Candidates) != 5 {
+		t.Fatalf("ambiguous DOI record: %+v, %v", result, err)
+	}
+	for _, candidate := range result.Candidates {
+		if !slices.Contains(candidate.Conflicts, ConflictDOI) {
+			t.Fatalf("missing DOI conflict: %+v", candidate)
 		}
-		// The outer years are two apart. Only the middle record can link them,
-		// so it must remain separate from both identified publications.
-		for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
-			permuted := []DedupRecord{records[order[0]], records[order[1]], records[order[2]]}
-			assertIndexes(t, Dedup(permuted), []int{0}, []int{1}, []int{2})
-		}
-	})
+	}
+}
 
-	t.Run("conflict preserves exact DOI matches and unrelated fuzzy matches", func(t *testing.T) {
-		records := parseRecords(t, "TY  - JOUR\nAU  - Rossi, M.\nTI  - Shared title\nPY  - 2024\nDO  - 10.1000/alpha\nER  - \n"+
-			"TY  - JOUR\nAU  - Rossi, N.\nTI  - Shared title\nPY  - 2024\nDO  - 10.1000/beta\nER  - \n"+
-			"TY  - JOUR\nTI  - Alternate title\nDO  - 10.1000/ALPHA\nER  - \n"+
-			"TY  - JOUR\nAU  - Chen, J.\nTI  - Other publication\nPY  - 2020\nDO  - 10.1000/other\nER  - \n"+
-			"TY  - JOUR\nAU  - Chen, J.\nTI  - Other publication\nPY  - 2020\nER  - \n")
-		assertIndexes(t, Dedup(records), []int{0, 2}, []int{1}, []int{3, 4})
-	})
-
-	t.Run("identical normalized DOI still deduplicates", func(t *testing.T) {
-		records := parseRecords(t, "TY  - JOUR\nAU  - Rossi, M.\nTI  - First title\nPY  - 2024\nDO  - 10.1000/Shared\nER  - \n"+
-			"TY  - JOUR\nAU  - Other, N.\nTI  - Unrelated title\nPY  - 2021\nDO  - 10.1000/shared\nER  - \n")
-		clusters := Dedup(records)
-		assertIndexes(t, clusters, []int{0, 1})
-		if clusters[0].Rule != RuleDOI {
-			t.Fatalf("identical normalized DOI cluster rule = %q, want %q", clusters[0].Rule, RuleDOI)
-		}
-	})
-
-	t.Run("matching records without DOI still use fuzzy rule", func(t *testing.T) {
-		records := parseRecords(t, "TY  - JOUR\nAU  - Rossi, M.\nTI  - No DOI study title.\nPY  - 2024\nER  - \n"+
-			"TY  - JOUR\nAU  - Rossi, N.\nTI  - No DOI study title\nPY  - 2025\nER  - \n")
-		clusters := Dedup(records)
-		assertIndexes(t, clusters, []int{0, 1})
-		if clusters[0].Rule != RuleFuzzy {
-			t.Fatalf("no-DOI matching cluster rule = %q, want %q", clusters[0].Rule, RuleFuzzy)
-		}
-	})
+func TestSharedPMIDDoesNotOverrideDifferentDOIs(t *testing.T) {
+	a := fixtureRecord("a", 2024, "10.1000/a", "17")
+	b := fixtureRecord("b", 2024, "10.1000/b", "17")
+	b.Record.Title = "A different title"
+	result, err := Match([]MatchRecord{b, a}, MatchOptions{})
+	if err != nil || len(result.Groups) != 2 || len(result.Candidates) != 1 {
+		t.Fatalf("result: %+v, %v", result, err)
+	}
+	candidate := result.Candidates[0]
+	if !slices.Equal(candidate.Evidence, []Evidence{{Rule: RulePMID, Identifier: "17"}}) ||
+		!slices.Equal(candidate.Conflicts, []string{ConflictDOI}) {
+		t.Fatalf("candidate: %+v", candidate)
+	}
 }
