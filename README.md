@@ -3,7 +3,7 @@
 Scholar Corpus is an offline Go 1.27.5 library for importing RIS and NBIB exports and identifying duplicate bibliographic records. It uses only the standard library.
 
 ```sh
-go get github.com/nexus-scholar/scholar-corpus/corpus@v0.1.0
+go get github.com/nexus-scholar/scholar-corpus/corpus@v0.1.1
 ```
 
 ## Import and match
@@ -51,4 +51,4 @@ Corpus produces match evidence and groups. Workspace persistence, researcher app
 
 ## Provenance
 
-The original package and tests were extracted from `internal/corpus/` in [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar) at local commit `a1c608a`. The root commit of this repository preserves that extraction and its license. Nexus Scholar continues to use its own implementation.
+The original package and tests were extracted from `internal/corpus/` in [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar) at local commit `a1c608a`. The root commit of this repository preserves that extraction and its license. Nexus Scholar now uses this library for RIS and NBIB imports.
