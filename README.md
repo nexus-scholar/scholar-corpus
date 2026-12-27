@@ -3,7 +3,7 @@
 Scholar Corpus is an offline Go 1.27.5 library for importing RIS and NBIB exports and identifying duplicate bibliographic records. It uses only the standard library.
 
 ```sh
-go get github.com/nexus-scholar/scholar-corpus/corpus@v0.1.1
+go get github.com/nexus-scholar/scholar-corpus/corpus@v0.2.0
 ```
 
 ## Import and match
@@ -46,6 +46,8 @@ For multiple imports, make each occurrence reference unique. Two imports of the 
 - Candidate evidence includes equal validated PMIDs, a shared DOI blocked by conflicting evidence, or equal normalized titles and first-author comparison values with publication years at most one apart. For comma-form author names the comparison uses the part before the comma. For other names it uses the complete first-author string. Candidate edges do not merge records or transmit membership. DOI matches identify bibliographic records and do not establish that two different publications report the same underlying study.
 - Every input occurrence appears in one group. Given the same references and options, output is independent of input order. Groups are ordered by their smallest occurrence reference, which is also the representative. The first nonblank abstract in reference order is returned with its own source reference. Candidate evidence lists shared identifiers and applicable conflicts for each retained pair.
 - The default limit is 10,000 candidates. A positive `MatchOptions.MaxCandidates` overrides it. Candidate selection uses a deterministic traversal of groups, occurrence references, and comparison keys. The returned pairs are sorted by reference. `CandidatesTruncated` means additional distinct pairs were found beyond the limit. Automatic groups and the evidence for returned pairs are complete regardless of this flag. Save the library version or commit, source inputs, references, options, and result profile to replay a run.
+
+`AssessDOIGroupTitles(records, result)` returns review advisories when a DOI group contains at least two different nonempty titles after case, whitespace, and trailing-punctuation folding. It returns each relevant occurrence reference, original title, and comparison title. Supply the same records and result used in `Match`, and retain the library version and `DOITitleAdvisoryVersion` for replay. Missing titles do not trigger an advisory. Internal punctuation, accents, Unicode composition, translations, and subtitles remain significant. Such differences may describe the same work or distinct publications, including abstracts sharing a proceedings DOI. Review the source records before deciding. The advisory does not change grouping, representatives, candidates, or the candidate limit.
 
 Corpus produces match evidence and groups. Workspace persistence, researcher approval, and protocol-bound acceptance belong to the consuming application.
 
