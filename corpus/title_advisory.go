@@ -34,7 +34,7 @@ type DOITitleAdvisory struct {
 // that other record fields are unchanged since the Match call. Callers should
 // retain their input and the library and advisory versions for replay.
 func AssessDOIGroupTitles(records []MatchRecord, result MatchResult) ([]DOITitleAdvisory, error) {
-	if result.Profile != MatchProfileVersion {
+	if result.Profile != MatchProfileVersion && result.Profile != AuthorVariantProfile {
 		return nil, fmt.Errorf("%w: unexpected matching profile", ErrInvalidMatchInput)
 	}
 	byRef := make(map[string]Record, len(records))
