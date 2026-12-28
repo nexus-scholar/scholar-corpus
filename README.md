@@ -55,4 +55,4 @@ Corpus produces match evidence and groups. Workspace persistence, researcher app
 
 ## Provenance
 
-The original package and tests were extracted from `internal/corpus/` in [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar) at local commit `a1c608a`. The root commit of this repository preserves that extraction and its license. Nexus Scholar now uses this library for RIS and NBIB imports.
+The original package and tests were extracted from `internal/corpus/` in [Nexus Scholar](https://github.com/nexus-scholar/nexus-scholar-app) at local commit `a1c608a`. The root commit of this repository preserves that extraction and its license. Nexus Scholar now uses this library for RIS and NBIB imports.
