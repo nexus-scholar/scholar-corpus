@@ -48,10 +48,17 @@ func variantAuthor(value string) (string, rune, bool, bool) {
 	if surname == "" || given == "" {
 		return "", 0, false, false
 	}
+	hasLetter := false
 	for _, r := range surname {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+		}
 		if !unicode.IsLetter(r) && r != '-' && r != '\'' {
 			return "", 0, false, false
 		}
+	}
+	if !hasLetter {
+		return "", 0, false, false
 	}
 	for _, r := range given {
 		if !unicode.IsLetter(r) {
@@ -100,9 +107,10 @@ func MatchWithAuthorVariants(records []MatchRecord, options MatchOptions) (Match
 			ordered = append(ordered, variantRecord{indexedRecord: indexed, key: variantKey{title, surname, initial, *indexed.Record.Year}, abbreviated: abbreviated})
 		}
 	}
-	buckets := make(map[variantKey][]int)
+	buckets := map[bool]map[variantKey][]int{true: {}, false: {}}
 	for i, record := range ordered {
-		buckets[record.key] = append(buckets[record.key], i)
+		bucket := buckets[record.abbreviated]
+		bucket[record.key] = append(bucket[record.key], i)
 	}
 	existing := make(map[[2]string]bool, len(result.Candidates))
 	for _, pair := range result.Candidates {
@@ -113,7 +121,7 @@ func MatchWithAuthorVariants(records []MatchRecord, options MatchOptions) (Match
 		for year := left.key.year - 1; year <= left.key.year+1; year++ {
 			key := left.key
 			key.year = year
-			bucket := buckets[key]
+			bucket := buckets[!left.abbreviated][key]
 			start := sort.Search(len(bucket), func(i int) bool {
 				return groupByRef[ordered[bucket[i]].Ref] > groupByRef[left.Ref]
 			})
@@ -124,9 +132,6 @@ func MatchWithAuthorVariants(records []MatchRecord, options MatchOptions) (Match
 					result.CandidatesTruncated = true
 					orderCandidates(result.Candidates)
 					return result, nil
-				}
-				if left.abbreviated == right.abbreviated {
-					continue
 				}
 				a, b := left.Ref, right.Ref
 				if a > b {

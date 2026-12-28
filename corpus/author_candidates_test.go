@@ -31,6 +31,7 @@ func TestAuthorVariantConservativeCases(t *testing.T) {
 		{"李 明", "李, 明华", true}, {"Lee, Jane", "Lee, John", false},
 		{"Lee J", "Lee J", false}, {"Lee J", "Li, Jane", false},
 		{"Lee JM", "Lee, Jane Marie", false}, {"Jane Lee", "Lee, Jane", false},
+		{"-- J", "--, Jane", false}, {"'' J", "'', Jane", false},
 	} {
 		t.Run(tc.left+"/"+tc.right, func(t *testing.T) {
 			a := fixtureRecord("a", 2024, "", "")
@@ -104,17 +105,38 @@ func TestAuthorVariantsBoundWorkAndSupportTitleAdvisories(t *testing.T) {
 
 func TestAuthorVariantsReportComparisonBudget(t *testing.T) {
 	var input []MatchRecord
-	for i := 0; i < 450; i++ {
-		r := fixtureRecord(fmt.Sprintf("%04d", i), 2024, "", "")
-		r.Record.Authors = []string{fmt.Sprintf("Lee J%c%c", 'a'+rune(i/26), 'a'+rune(i%26))}
-		input = append(input, r)
+	for i := 0; i < 317; i++ {
+		short := fixtureRecord(fmt.Sprintf("a%04d", i), 2024, "10.1000/shared", "")
+		short.Record.Authors = []string{"Lee J"}
+		full := fixtureRecord(fmt.Sprintf("b%04d", i), 2024, "", "")
+		full.Record.Authors = []string{fmt.Sprintf("Lee J%c%c", 'a'+rune(i/26), 'a'+rune(i%26))}
+		input = append(input, short, full)
 	}
-	baseline, err := Match(input, MatchOptions{})
+	baseline, err := Match(input, MatchOptions{MaxCandidates: 200000})
 	if err != nil || len(baseline.Candidates) != 0 || baseline.CandidatesTruncated {
 		t.Fatalf("baseline: %+v %v", baseline, err)
 	}
-	result, err := MatchWithAuthorVariants(input, MatchOptions{})
-	if err != nil || !result.CandidatesTruncated || len(result.Candidates) != 0 {
+	result, err := MatchWithAuthorVariants(input, MatchOptions{MaxCandidates: 200000})
+	if err != nil || !result.CandidatesTruncated || len(result.Candidates) != authorVariantMaxComparisons {
 		t.Fatalf("comparison limit: %+v %v", result, err)
+	}
+}
+
+func TestAuthorVariantUnrelatedFullNamesDoNotExhaustBudget(t *testing.T) {
+	var input []MatchRecord
+	for i := 0; i < 450; i++ {
+		r := fixtureRecord(fmt.Sprintf("a%04d", i), 2024, "", "")
+		r.Record.Authors = []string{fmt.Sprintf("Lee J%c%c", 'a'+rune(i/26), 'a'+rune(i%26))}
+		input = append(input, r)
+	}
+	a := fixtureRecord("z1", 2024, "", "")
+	b := fixtureRecord("z2", 2024, "", "")
+	a.Record.Title, b.Record.Title = "Other publication", "Other publication"
+	a.Record.Authors, b.Record.Authors = []string{"Doe J"}, []string{"Doe, Jane"}
+	input = append(input, a, b)
+	result, err := MatchWithAuthorVariants(input, MatchOptions{})
+	if err != nil || result.CandidatesTruncated || len(result.Candidates) != 1 ||
+		result.Candidates[0].Left != "z1" || result.Candidates[0].Right != "z2" {
+		t.Fatalf("late valid candidate: %+v %v", result, err)
 	}
 }
